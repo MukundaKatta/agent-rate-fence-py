@@ -46,8 +46,16 @@ class RateFence:
 
     max_calls: int
     window_seconds: float
-    _windows: dict = field(default_factory=dict, init=False, repr=False)
-    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    _windows: dict[str, deque] = field(default_factory=dict, init=False, repr=False)
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False
+    )
+
+    def __post_init__(self) -> None:
+        if self.max_calls < 1:
+            raise ValueError(f"max_calls must be >= 1, got {self.max_calls}")
+        if self.window_seconds <= 0:
+            raise ValueError(f"window_seconds must be > 0, got {self.window_seconds}")
 
     def check(self, key: str = "default") -> int:
         """
@@ -102,7 +110,9 @@ class RateFence:
             def wrapper(*args: Any, **kwargs: Any) -> Any:
                 self.check(key)
                 return fn(*args, **kwargs)
+
             return wrapper
+
         return decorator
 
 

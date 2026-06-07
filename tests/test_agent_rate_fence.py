@@ -1,4 +1,5 @@
 """Tests for agent-rate-fence-py."""
+
 import time
 import pytest
 from agent_rate_fence import RateFence, RateLimitExceeded, rate_fence
@@ -25,7 +26,7 @@ def test_raises_on_exceed():
 def test_keys_are_isolated():
     fence = RateFence(max_calls=1, window_seconds=60.0)
     fence.check("alice")
-    fence.check("bob")   # different key — should not raise
+    fence.check("bob")  # different key — should not raise
     with pytest.raises(RateLimitExceeded):
         fence.check("alice")
 
@@ -117,3 +118,36 @@ def test_error_message_includes_details():
     assert "tok" in msg
     assert "1" in msg
     assert "10" in msg
+
+
+@pytest.mark.parametrize("bad", [0, -1, -10])
+def test_invalid_max_calls_rejected(bad):
+    with pytest.raises(ValueError):
+        RateFence(max_calls=bad, window_seconds=60.0)
+
+
+@pytest.mark.parametrize("bad", [0, 0.0, -1.0])
+def test_invalid_window_rejected(bad):
+    with pytest.raises(ValueError):
+        RateFence(max_calls=1, window_seconds=bad)
+
+
+def test_remaining_recovers_after_window_expiry():
+    fence = RateFence(max_calls=2, window_seconds=0.1)
+    fence.check("k")
+    fence.check("k")
+    assert fence.remaining("k") == 0
+    time.sleep(0.15)
+    assert fence.remaining("k") == 2
+
+
+def test_wrap_preserves_function_metadata():
+    fence = RateFence(max_calls=5, window_seconds=60.0)
+
+    @fence.wrap("tool")
+    def documented(x):
+        """A documented tool."""
+        return x
+
+    assert documented.__name__ == "documented"
+    assert documented.__doc__ == "A documented tool."
