@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import threading
 import time
 from collections import deque
@@ -37,6 +38,10 @@ class RateFence:
 
         # Raises RateLimitExceeded if >10 calls in the last 60s for "user_123"
         fence.check("user_123")
+
+        # Non-raising variant: returns True/False instead of raising
+        if fence.allow("user_123"):
+            ...
 
         # Or wrap a function
         @fence.wrap("tool_name")
@@ -84,6 +89,44 @@ class RateFence:
             window.append(now)
             return len(window)
 
+    def allow(self, key: str = "default") -> bool:
+        """
+        Non-raising variant of :meth:`check`.
+
+        Records a call for *key* and returns ``True`` if it was within the
+        limit, or ``False`` if the limit has been reached. Unlike
+        :meth:`check`, a rejected call does **not** consume a slot, so a key
+        that is being throttled can recover as soon as its window clears.
+
+        This is convenient when you want to branch on the result instead of
+        catching :class:`RateLimitExceeded`::
+
+            if fence.allow("user_123"):
+                do_work()
+            else:
+                queue_for_later()
+
+        Args:
+            key: Identifier to track independently (e.g. user ID, tool name).
+
+        Returns:
+            ``True`` if the call was permitted, ``False`` if it was throttled.
+        """
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            window = self._windows.get(key)
+            if window is None:
+                window = deque()
+                self._windows[key] = window
+            # prune old timestamps
+            while window and window[0] <= cutoff:
+                window.popleft()
+            if len(window) >= self.max_calls:
+                return False
+            window.append(now)
+            return True
+
     def remaining(self, key: str = "default") -> int:
         """Return calls remaining in the current window for *key*."""
         now = time.monotonic()
@@ -102,8 +145,20 @@ class RateFence:
                 self._windows.pop(key, None)
 
     def wrap(self, key: str = "default") -> Callable:
-        """Decorator that rate-limits a function under *key*."""
-        import functools
+        """
+        Decorator that rate-limits a function under *key*.
+
+        The wrapped function calls :meth:`check` before each invocation, so it
+        raises :class:`RateLimitExceeded` once the limit is hit. Function
+        metadata (name, docstring, signature) is preserved via
+        :func:`functools.wraps`.
+
+        Example::
+
+            @fence.wrap("search_tool")
+            def search(query: str) -> str:
+                ...
+        """
 
         def decorator(fn: Callable) -> Callable:
             @functools.wraps(fn)
